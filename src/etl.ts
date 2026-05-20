@@ -1,6 +1,6 @@
 import * as path from 'path';
 import * as fs from "fs";
-import { version, slugify, staticTypes, client, RDM, graphManager, staticStore, viewModels, tracing } from 'alizarin/inline';
+import { version, slugify, graphManager, staticStore, viewModels, tracing } from 'alizarin/inline';
 // Import CLM to register display serializers for reference datatypes
 import '@alizarin/clm';
 import '@alizarin/filelist';
@@ -14,6 +14,7 @@ tracing.addGlobalExporter(globalSummaryExporter.export);
 import { Asset } from './types.ts';
 import { getFilesForRegex } from './utils.ts';
 import { mapsToObjects } from './metadata-extractor.ts';
+import { initAlizarin } from './alizarin-client.ts';
 
 /**
  * Set tile data for a node via the instance wrapper.
@@ -58,39 +59,6 @@ async function ensureAssetFunctionsInitialized(): Promise<GraphConfiguration> {
   }
 
   return assetFunctions.graphs;
-}
-
-async function initAlizarin(resourcesFiles: string[] | null, modelFiles: GraphConfiguration['models']) {
-    const archesClient = new client.ArchesClientLocal({
-        allGraphFile: (() => "prebuild/graphs.json"),
-        graphIdToGraphFile: ((graphId: string) => modelFiles?.[graphId] && `prebuild/graphs/resource_models/${modelFiles[graphId].name}`),
-        graphToGraphFile: ((graph: staticTypes.StaticGraphMeta) => graph.name ? `prebuild/graphs/resource_models/${graph.name}.json` : ""),
-        graphIdToResourcesFiles: (async function* (graphId: string) {
-          const sources = assetFunctions.config?.sources;
-          if (sources) {
-            for (const source of sources) {
-              if (source.searchFor && source.searchFor.includes(graphId)) {
-                for await (const match of await getFilesForRegex("prebuild/business_data", source.resources)) {
-                  yield match;
-                }
-              }
-            }
-          }
-          if (resourcesFiles) {
-            for (const r of resourcesFiles) {
-              yield r;
-            }
-          }
-        }),
-        // resourceIdToFile: ((resourceId: string) => `public/resources/${resourceId}.json`),
-        // RMV TODO: move collections and graphs to static
-        collectionIdToFile: ((collectionId: string) => `prebuild/reference_data/collections/${collectionId}.json`),
-    });
-    (archesClient as any).fs = fs;
-    graphManager.archesClient = archesClient;
-    staticStore.archesClient = archesClient;
-    RDM.archesClient = archesClient;
-    return graphManager;
 }
 
 let warned = false;
@@ -383,6 +351,37 @@ async function processAsset(assetPromise: Promise<viewModels.ResourceInstanceVie
   });
 }
 
+/**
+ * Streaming JSON array writer. Writes a valid JSON array to disk incrementally
+ * so that the full array never needs to be held in memory.
+ */
+class JsonArrayWriter {
+  private stream: fs.WriteStream;
+  private first = true;
+  public count = 0;
+
+  constructor(filePath: string) {
+    this.stream = fs.createWriteStream(filePath);
+    this.stream.write('[\n');
+  }
+
+  write(item: any): void {
+    if (!this.first) this.stream.write(',\n');
+    this.stream.write(JSON.stringify(item, null, 2));
+    this.first = false;
+    this.count++;
+  }
+
+  close(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      this.stream.write('\n]');
+      this.stream.end();
+      this.stream.on('finish', resolve);
+      this.stream.on('error', reject);
+    });
+  }
+}
+
 async function buildPreindex(graphManager: any, resourceFile: string | null, allResourceFiles: string[], resourcePrefix: string | undefined, includePrivate: boolean=false, lazy: boolean=false, minify: boolean=false) {
     await graphManager.initialize({ graphs: null, defaultAllowAllNodegroups: includePrivate });
     log("Loading for preindex: " + resourceFile);
@@ -395,11 +394,30 @@ async function buildPreindex(graphManager: any, resourceFile: string | null, all
       throw Error("Resource file is required for preindexing");
     }
 
+    // Set up output paths and directories before the processing loop so we
+    // can stream results to disk instead of accumulating them in memory.
+    let preindexFile: string;
+    let fgbFile: string;
+    let assocFile: string;
+    await fs.promises.mkdir('prebuild/fgb', {"recursive": true});
+    await fs.promises.mkdir('prebuild/preindex', {"recursive": true});
+    if (resourceFile) {
+      preindexFile = `prebuild/preindex/${path.basename(resourceFile)}.pi`;
+      assocFile = `prebuild/preindex/${path.basename(resourceFile)}.pi.assoc`;
+      fgbFile = `prebuild/fgb/REGISTER---${path.basename(resourceFile, '.json')}.json`;
+    } else {
+      preindexFile = `prebuild/preindex/ix.pi`;
+      assocFile = `prebuild/preindex/ix.pi.assoc`;
+      fgbFile = `prebuild/preindex/REGISTER---ix.json`;
+    }
+
+    // Stream asset metadata to disk per-batch instead of accumulating in arrays.
+    const piWriter = new JsonArrayWriter(preindexFile);
+    const assocWriter = new JsonArrayWriter(assocFile);
+
     // getAllFrom now returns an async generator to avoid accumulating all resources in memory
     const assetGenerator = assetFunctions.getAllFrom(graphManager, allResourceFiles, includePrivate, lazy);
 
-    const assetMetadata: Asset[] = [];
-    const assocMetadata: Asset[] = [];
     const registries: {[key: string]: [number, number][]} = {};
 
     // Batch size for parallel processing
@@ -444,9 +462,13 @@ async function buildPreindex(graphManager: any, resourceFile: string | null, all
         }
 
         assetBatch.map((a: Asset) => a.meta && a.meta.geometry ? addFeatures(a) : null);
-        assocMetadata.push(...assetBatch.filter(a => !assetFunctions.shouldIndex(a, includePrivate)));
-        assetBatch = assetBatch.filter(a => assetFunctions.shouldIndex(a, includePrivate));
-        assetMetadata.push(...assetBatch);
+        for (const a of assetBatch) {
+          if (assetFunctions.shouldIndex(a, includePrivate)) {
+            piWriter.write(a);
+          } else {
+            assocWriter.write(a);
+          }
+        }
 
         totalProcessed += batchAssets.length;
         batchNumber++;
@@ -471,36 +493,21 @@ async function buildPreindex(graphManager: any, resourceFile: string | null, all
       }
 
       assetBatch.map((a: Asset) => a.meta && a.meta.geometry ? addFeatures(a) : null);
-      assocMetadata.push(...assetBatch.filter(a => !assetFunctions.shouldIndex(a, includePrivate)));
-      assetBatch = assetBatch.filter(a => assetFunctions.shouldIndex(a, includePrivate));
-      assetMetadata.push(...assetBatch);
+      for (const a of assetBatch) {
+        if (assetFunctions.shouldIndex(a, includePrivate)) {
+          piWriter.write(a);
+        } else {
+          assocWriter.write(a);
+        }
+      }
 
       totalProcessed += batchAssets.length;
     }
 
     log(`Processed ${totalProcessed} assets total`);
 
-    let preindexFile: string;
-    let fgbFile: string;
-    let assocFile: string;
-    // let fgbFile: string;
-    await fs.promises.mkdir('prebuild/fgb', {"recursive": true});
-    await fs.promises.mkdir('prebuild/preindex', {"recursive": true});
-    if (resourceFile) {
-      preindexFile = `prebuild/preindex/${path.basename(resourceFile)}.pi`;
-      assocFile = `prebuild/preindex/${path.basename(resourceFile)}.pi.assoc`;
-      fgbFile = `prebuild/fgb/REGISTER---${path.basename(resourceFile, '.json')}.json`;
-    } else {
-      preindexFile = `prebuild/preindex/ix.pi`;
-      assocFile = `prebuild/preindex/ix.pi.assoc`;
-      fgbFile = `prebuild/preindex/REGISTER---ix.json`;
-    }
-
-    const promises = [];
-    if (assetMetadata.length) {
-      promises.push(
-        fs.promises.writeFile(preindexFile, JSON.stringify(assetMetadata, null, 2)),
-      );
+    const promises: Promise<void>[] = [piWriter.close(), assocWriter.close()];
+    if (piWriter.count > 0) {
       for (const [registry, points] of Object.entries(registries)) {
         if (points.length > 0) {
           promises.push(fs.promises.writeFile(
@@ -508,11 +515,6 @@ async function buildPreindex(graphManager: any, resourceFile: string | null, all
           ));
         }
       }
-    }
-    if (assocMetadata.length) {
-      promises.push(
-        fs.promises.writeFile(assocFile, JSON.stringify(assocMetadata, null, 2)),
-      );
     }
     return Promise.all(promises);
 }

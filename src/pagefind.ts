@@ -117,5 +117,5 @@ export async function buildPagefind(files: string[] | null, publicFolder: string
     const catalogue = await index.getIndexCatalogue();
     console.log("Added", catalogue?.entries?.length ?? 0, "entries in catalogue");
 
-    return { index, assetMetadata };
+    return { index, assetMetadata, registriesSet };
 }
