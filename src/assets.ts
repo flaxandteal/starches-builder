@@ -51,6 +51,33 @@ class AssetFunctions implements IAssetFunctions {
 
     await this.templateManager.initialize(this.config);
     this.metadataExtractor.setConfig(this.config);
+
+    // Validate that graph references in prebuild.json match known model names
+    this.validateGraphReferences();
+  }
+
+  private validateGraphReferences() {
+    const knownNames = new Set(
+      Object.values(this.graphs?.models ?? {}).map(m => m.name)
+    );
+    if (knownNames.size === 0) return;
+
+    const referenced = new Set<string>();
+    for (const f of this.config?.filters ?? []) referenced.add(f.graph);
+    for (const t of this.config?.thumbnail ?? []) if (t.graph !== '*') referenced.add(t.graph);
+    for (const f of this.config?.files ?? []) referenced.add(f.graph);
+    for (const key of Object.keys(this.config?.indexTemplates ?? {})) {
+      if (key !== '_unknown') referenced.add(key);
+    }
+
+    const unrecognised = [...referenced].filter(g => !knownNames.has(g));
+    if (unrecognised.length > 0) {
+      console.warn(
+        `[prebuild] Unrecognised graph name(s) in prebuild.json: ${unrecognised.map(g => `"${g}"`).join(', ')}. ` +
+        `Known model names: ${[...knownNames].map(n => `"${n}"`).join(', ')}. ` +
+        `These entries will never match any data.`
+      );
+    }
   }
 
   shouldIndex(_asset: Asset, _includePrivate: boolean = false) {
