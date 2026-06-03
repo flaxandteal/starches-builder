@@ -97,6 +97,7 @@ export class MetadataExtractor {
 
   setConfig(config: PrebuildConfiguration) {
     this.config = config;
+    console.log("Max geometry", this.config.maxGeometryStringLength);
   }
 
   setWarningCollector(collector: WarningCollector) {
@@ -235,6 +236,9 @@ export class MetadataExtractor {
 
     const slug = asset.$.resource.resourceinstance?.descriptors?.slug
       || await this.slugGenerator.toSlug(displayName, asset, prefix);
+    if (geometry && this.config?.maxGeometryStringLength && JSON.stringify(geometry).length > this.config.maxGeometryStringLength) {
+      geometry = location;
+    }
     const meta = new Asset(
       staticAsset.id,
       graphId,

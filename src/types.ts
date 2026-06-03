@@ -88,6 +88,7 @@ interface PrebuildConfiguration {
   graphSettings?: {[graphId: string]: GraphSpecificSettings}
   /** Business data files to preload as summaries for resource-instance name resolution */
   referenceSources?: string[]
+  maxGeometryStringLength?: number
   [key: string]: any
 }
 
