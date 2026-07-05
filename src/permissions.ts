@@ -118,7 +118,6 @@ export class PermissionManager {
           const permittedNodegroups = this.getPermittedNodegroups(modelClassName);
           Model.setPermittedNodegroups(permittedNodegroups);
         }
-        // If permissions[modelClassName] === true, do nothing (allows all by default)
       } else {
         // No permissions defined - deny all
         Model.setPermittedNodegroups(new Map());

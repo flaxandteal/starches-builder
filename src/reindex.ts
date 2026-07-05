@@ -147,11 +147,11 @@ async function processGraphs(
                     }
                     break;
                 case 'branches':
-                    publicationId = (graph as any).publication.publicationid;
+                    publicationId = (graph as any).publication?.publicationid;
                     if (!publicationId) {
                         console.warn("Branch", filename, "has no publication ID");
                     }
-                    if (!branches.has(publicationId)) {
+                    if (!publicationId || !branches.has(publicationId)) {
                         continue;
                     }
                     branchesFound.add(publicationId);
@@ -577,6 +577,8 @@ export async function reindex(
     includePrivate: boolean = false,
     minify: boolean=false
 ): Promise<void> {
+    console.log(`Reindex mode: ${FOR_ARCHES ? 'FOR_ARCHES (chunked Arches-importable output)' : 'normal (pagefind + FlatGeoBuf)'}`);
+
     // 1. Build search index and get locations
     const { index, assetMetadata, registriesSet } = await buildPagefind(files, outputDir, includePrivate);
     const locations = assetMetadata.length > 0
@@ -647,5 +649,4 @@ export async function reindex(
     } else {
         await generateFlatGeoBuf(outputDir, locations);
     }
-    console.log(includePrivate);
 }

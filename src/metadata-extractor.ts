@@ -97,7 +97,6 @@ export class MetadataExtractor {
 
   setConfig(config: PrebuildConfiguration) {
     this.config = config;
-    console.log("Max geometry", this.config.maxGeometryStringLength);
   }
 
   setWarningCollector(collector: WarningCollector) {

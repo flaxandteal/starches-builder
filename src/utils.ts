@@ -8,11 +8,8 @@ import { validatePathWithinBase } from './safe-utils';
 
 export const REGISTRIES: string[] = [];
 
-// NOTE: These constants are now in config.ts - kept here for backward compatibility
-// Will be removed in next major version
-export const FOR_ARCHES: boolean = false;
-export const CHUNK_SIZE_CHARS = 10000000;
-export const DEFAULT_LANGUAGE = "en";
+// NOTE: FOR_ARCHES, CHUNK_SIZE_CHARS, DEFAULT_LANGUAGE are now in config.ts
+// Import from './config' instead.
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 export const STARCHES_UTILS_BIN = `${SCRIPT_DIR}/../starches-rs`;
