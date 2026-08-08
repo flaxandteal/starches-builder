@@ -103,6 +103,18 @@ export class MetadataExtractor {
     this.warningCollector = collector;
   }
 
+  /** Normalize a graph name for comparison: strip spaces & lowercase.
+   *  This allows prebuild.json to use either the display name ("Heritage Item")
+   *  or the modelClassName ("HeritageItem"). */
+  private static normalizeGraphName(name: string): string {
+    return name.replace(/\s+/g, '').toLowerCase();
+  }
+
+  private matchesGraph(configGraph: string, modelType: string): boolean {
+    return configGraph === modelType
+      || MetadataExtractor.normalizeGraphName(configGraph) === MetadataExtractor.normalizeGraphName(modelType);
+  }
+
   private resolveGraphConfig(graphId: string, modelType: string): ResolvedGraphConfig {
     const gs = this.config?.graphSettings?.[graphId];
 
@@ -117,7 +129,7 @@ export class MetadataExtractor {
     if (gs?.filters) {
       filters = gs.filters.map(f => ({ ...f, graph: modelType }));
     } else {
-      filters = (this.config?.filters ?? []).filter(f => f.graph === modelType);
+      filters = (this.config?.filters ?? []).filter(f => this.matchesGraph(f.graph, modelType));
     }
 
     // Same replacement logic for thumbnail
@@ -125,7 +137,7 @@ export class MetadataExtractor {
     if (gs?.thumbnail) {
       thumbnail = gs.thumbnail.map(t => ({ ...t, graph: modelType }));
     } else {
-      thumbnail = (this.config?.thumbnail ?? []).filter(t => t.graph === modelType || t.graph === "*");
+      thumbnail = (this.config?.thumbnail ?? []).filter(t => this.matchesGraph(t.graph, modelType) || t.graph === "*");
     }
 
     // Same replacement logic for files
@@ -133,7 +145,7 @@ export class MetadataExtractor {
     if (gs?.files) {
       files = gs.files.map(f => ({ ...f, graph: modelType }));
     } else {
-      files = (this.config?.files ?? []).filter(f => f.graph === modelType);
+      files = (this.config?.files ?? []).filter(f => this.matchesGraph(f.graph, modelType));
     }
 
     return { paths, indexCharacters, indexCharactersWarnOnly, filters, thumbnail, files };
@@ -318,7 +330,7 @@ export class MetadataExtractor {
             for (const seg of vmSuffix) {
               if (val == null) break;
               if (seg === '*' && Array.isArray(val)) {
-                // Expand array — flatten remaining suffix across all elements
+                // Expand array - flatten remaining suffix across all elements
                 const rest = vmSuffix.slice(vmSuffix.indexOf(seg) + 1);
                 const expanded = await Promise.all(val.map(async (v: any) => {
                   let r = await v;
@@ -364,29 +376,96 @@ export class MetadataExtractor {
     // Thumbnail extraction via Rust path resolution
     for (const thumbConfig of gc.thumbnail) {
       try {
-        // Get thumbnail entries at the configured path + '.thumbnail'
-        const thumbList = wasmWrapper.getValuesAtPath(thumbConfig.path + '._.thumbnail');
+        // Try thumbnail variant first, then fall back to the main file-list node
+        let thumbList;
+        try {
+          thumbList = wasmWrapper.getValuesAtPath(thumbConfig.path + '._.thumbnail');
+        } catch {
+          // No thumbnail variant - fall back to the file-list node itself
+          try {
+            thumbList = wasmWrapper.getValuesAtPath(thumbConfig.path);
+          } catch (e2) {
+            throw new Error(`Neither thumbnail variant nor main path resolved: ${e2}`);
+          }
+        }
         const thumbValues = thumbList.getAllValues?.() ?? [];
+
+        // Build a tileId -> visibility labels map for identifier matching.
+        // visibility is a sibling node on the same tile, so we query without
+        // a tileId filter and group by tileId.
+        let visibilityByTileId: Map<string, string[]> | undefined;
+        if (thumbConfig.identifier?.length) {
+          visibilityByTileId = new Map();
+          try {
+            const allVisList = wasmWrapper.getValuesAtPath(thumbConfig.path + '.visibility');
+            for (const visPv of (allVisList.getAllValues?.() ?? [])) {
+              const visData = mapsToObjects(visPv.tileData);
+              const labels: string[] = [];
+              const items = Array.isArray(visData) ? visData : (visData ? [visData] : []);
+              for (const item of items) {
+                if (typeof item === 'string') {
+                  labels.push(item);
+                } else if (item?.labels) {
+                  for (const l of (Array.isArray(item.labels) ? item.labels : [item.labels])) {
+                    if (l?.value) labels.push(l.value);
+                  }
+                }
+              }
+              if (labels.length > 0) {
+                visibilityByTileId.set(visPv.tileId, labels);
+              }
+            }
+          } catch (e) {
+            this.warningCollector?.warn("visibility path not found", `${displayName}: visibility path for thumbnail identifier not found: ${e}`);
+          }
+        }
+
+        // Collect candidate thumbnails, preferring those matching identifier
+        let fallbackThumb: { url: string; tileId: string } | null = null;
+        let matchedThumb: { url: string; tileId: string } | null = null;
 
         for (const thumbPv of thumbValues) {
           const td = mapsToObjects(thumbPv.tileData) as Record<string, any> | null;
-          const url = td && td[0]?.url;
-          const index = td && td[0]?.index;
+          const entries = Array.isArray(td) ? td : (td ? [td] : []);
+          const firstEntry = entries[0];
+          const url = firstEntry?.url;
+          const index = firstEntry?.index ?? 0;
           if (url && Number.isInteger(index)) {
-            meta.meta.thumbnailUrl = url;
-            // Get alt_text from sibling — filter by parent tile
-            try {
-              const altList = wasmWrapper.getValuesAtPath(
-                thumbConfig.path + '.alt_text',
-                thumbPv.tileId
-              );
-              if (altList.totalValues > 0) {
-                meta.meta.thumbnailAltText = mapsToObjects(altList.getValue(0)?.tileData) || '';
-              }
-            } catch (e) {
-              this.warningCollector?.debug("alt text path not found", `${displayName}: alt_text path not found for thumbnail: ${e}`);
+            if (!fallbackThumb) {
+              fallbackThumb = { url, tileId: thumbPv.tileId };
             }
-            break;
+
+            // If identifier is configured, check the visibility sibling via the pre-built map
+            if (thumbConfig.identifier?.length && !matchedThumb) {
+              const tileVisLabels = visibilityByTileId?.get(thumbPv.tileId);
+              if (tileVisLabels?.some(vl => thumbConfig.identifier!.includes(vl))) {
+                matchedThumb = { url, tileId: thumbPv.tileId };
+              }
+            }
+
+            // If no identifier configured, use first valid image
+            if (!thumbConfig.identifier?.length) {
+              matchedThumb = { url, tileId: thumbPv.tileId };
+            }
+
+            if (matchedThumb) break;
+          }
+        }
+
+        const chosen = matchedThumb || fallbackThumb;
+        if (chosen) {
+          meta.meta.thumbnailUrl = chosen.url;
+          // Get alt_text from sibling - filter by parent tile
+          try {
+            const altList = wasmWrapper.getValuesAtPath(
+              thumbConfig.path + '.alt_text',
+              chosen.tileId
+            );
+            if (altList.totalValues > 0) {
+              meta.meta.thumbnailAltText = mapsToObjects(altList.getValue(0)?.tileData) || '';
+            }
+          } catch (e) {
+            this.warningCollector?.debug("alt text path not found", `${displayName}: alt_text path not found for thumbnail: ${e}`);
           }
         }
       } catch (e) {

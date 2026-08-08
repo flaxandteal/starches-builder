@@ -62,6 +62,9 @@ async function ensureAssetFunctionsInitialized(): Promise<GraphConfiguration> {
 }
 
 let warned = false;
+let descriptorFailures = 0;
+let versionStripped = 0;
+const VERSION_SUFFIX_RE = /\s+\d+\.\d+$/;
 async function processAsset(assetPromise: Promise<viewModels.ResourceInstanceViewModel<any>>, resourcePrefix: string | undefined, includePrivate: boolean=false, minify: boolean=false): Promise<Asset | null> {
   return tracer.startActiveSpan('processAsset', async (span: any) => {
     // ViewModel internals (__.wkrm, $.resource, $.wasmWrapper) are dynamically
@@ -154,9 +157,22 @@ async function processAsset(assetPromise: Promise<viewModels.ResourceInstanceVie
           } else {
             entry.url = prefix + name;
           }
+
+          // Inject variant URLs directly into the file-list entry (no graph nodes needed)
+          if (fileConfig.variants) {
+            const previewDir = fileConfig.variants['preview'];
+            const thumbnailDir = fileConfig.variants['thumbnail'];
+            if (previewDir) {
+              entry.previewUrl = prefix + previewDir + '/' + name;
+            }
+            if (thumbnailDir) {
+              entry.thumbnailUrl = prefix + thumbnailDir + '/' + name;
+            }
+          }
+
           setTileDataForNode(resource, wasmWrapper, tileId, nodeId, [entry]);
 
-          // Rewrite variant URLs on the same tile
+          // Rewrite variant URLs on the same tile (for graphs that still have variant nodes)
           for (const { sizeDir, byTile } of variantData) {
             const varInfo = byTile.get(tileId);
             if (!varInfo) continue;
@@ -180,6 +196,28 @@ async function processAsset(assetPromise: Promise<viewModels.ResourceInstanceVie
     // and only tiles that passed permission filtering.
     if (asset.$.wasmWrapper && typeof asset.$.wasmWrapper.exportTilesJson === 'function') {
       resource.tiles = JSON.parse(asset.$.wasmWrapper.exportTilesJson());
+    }
+
+    // Recompute descriptors from tile data so stale names (e.g. with version
+    // suffixes baked into the export) are replaced by the graph's descriptor
+    // template output.
+    if (asset.$.wasmWrapper && typeof asset.$.wasmWrapper.getDescriptors === 'function') {
+      try {
+        const descriptors = asset.$.wasmWrapper.getDescriptors(true);
+        if (descriptors && !descriptors.isEmpty()) {
+          if (descriptors.name) {
+            resource.resourceinstance.name = descriptors.name;
+          }
+          resource.resourceinstance.descriptors = {
+            name: descriptors.name || null,
+            description: descriptors.description || null,
+            slug: descriptors.slug || null,
+            map_popup: descriptors.mapPopup || null,
+          };
+        }
+      } catch (e) {
+        descriptorFailures++;
+      }
     }
 
     const staticAsset = await tracer.startActiveSpan('forJson', async () => {
@@ -341,7 +379,28 @@ async function processAsset(assetPromise: Promise<viewModels.ResourceInstanceVie
     resource.__scopes = resource.__scopes || safeJsonParse(meta.meta.scopes, 'resource scopes');
     resource.metadata = meta.meta;
 
-    const serial = JSON.stringify(resource, replacer, minify ? undefined : 2)
+    let serial = JSON.stringify(resource, replacer, minify ? undefined : 2)
+
+    // WORKAROUND: Strip version suffixes (e.g. " 3.0") from resource names.
+    // The graph export lacks descriptor_types, so descriptors cannot be
+    // recomputed from tiles. The version comes from the Arches descriptor
+    // template "<primary_reference_number> <monument_name> <version>" and is
+    // baked into resourceinstance.name in the export. Since the version
+    // nodegroup is not public, strip the suffix from the serialized output.
+    // Export descriptor_types in the graph JSON to fix this properly.
+    const parsed = JSON.parse(serial);
+    const riName: string | undefined = parsed.resourceinstance?.name;
+    if (riName && VERSION_SUFFIX_RE.test(riName)) {
+      const stripped = riName.replace(VERSION_SUFFIX_RE, '');
+      parsed.resourceinstance.name = stripped;
+      if (parsed.resourceinstance.descriptors?.name) {
+        parsed.resourceinstance.descriptors.name = stripped;
+      }
+      meta.meta.title = stripped;
+      serial = JSON.stringify(parsed, null, minify ? undefined : 2);
+      versionStripped++;
+    }
+
     const businessDataDir = `${PUBLIC_FOLDER}/definitions/business_data`;
     const safeFilePath = safeJoinPath(businessDataDir, `${meta.slug}.json`);
     await fs.promises.writeFile(safeFilePath, serial);
@@ -505,6 +564,12 @@ async function buildPreindex(graphManager: any, resourceFile: string | null, all
     }
 
     log(`Processed ${totalProcessed} assets total`);
+    if (descriptorFailures > 0) {
+      log(`Warning: ${descriptorFailures} resource(s) failed descriptor recomputation`);
+    }
+    if (versionStripped > 0) {
+      log(`Warning: stripped version suffix from ${versionStripped} resource name(s) — graph export is missing descriptor_types, so names cannot be recomputed from tiles. Export descriptor_types in the graph JSON to fix this properly.`);
+    }
 
     const promises: Promise<void>[] = [piWriter.close(), assocWriter.close()];
     if (piWriter.count > 0) {

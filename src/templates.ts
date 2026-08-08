@@ -6,8 +6,13 @@ import type { PrebuildConfiguration } from "./types";
 export class TemplateManager {
   config?: PrebuildConfiguration;
   templates: {[key: string]: HandlebarsTemplateDelegate<any>} = {};
+  private normalizedTemplateKeys: {[normalized: string]: string} = {};
   // Cache for per-graph template overrides (keyed by graphId)
   private graphTemplateCache: {[graphId: string]: HandlebarsTemplateDelegate<any>} = {};
+
+  private static normalize(name: string): string {
+    return name.replace(/\s+/g, '').toLowerCase();
+  }
 
   async initialize(config: PrebuildConfiguration) {
     this.config = config;
@@ -22,10 +27,14 @@ export class TemplateManager {
       }
     ));
     this.templates = Object.fromEntries(templates);
+    this.normalizedTemplateKeys = Object.fromEntries(
+      Object.keys(this.templates).map(k => [TemplateManager.normalize(k), k])
+    );
   }
 
   getTemplate(modelType: string): HandlebarsTemplateDelegate<any> | undefined {
-    return this.templates[modelType] || this.templates["_unknown"];
+    const key = this.templates[modelType] ? modelType : this.normalizedTemplateKeys[TemplateManager.normalize(modelType)];
+    return (key ? this.templates[key] : undefined) || this.templates["_unknown"];
   }
 
   getTemplateForGraph(graphId: string, modelType: string): HandlebarsTemplateDelegate<any> | undefined {
