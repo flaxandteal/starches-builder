@@ -90,6 +90,7 @@ async function processAsset(assetPromise: Promise<viewModels.ResourceInstanceVie
     const modelType = asset.__.wkrm.modelClassName;
     const resource = asset.$.resource;
     const filesConfig = assetFunctions.getFilesConfig(graphId, modelType);
+    let tilesMutated = false;
     if (filesConfig.length > 0 && resource.tiles) {
       const wasmWrapper = asset.$.wasmWrapper;
 
@@ -171,6 +172,7 @@ async function processAsset(assetPromise: Promise<viewModels.ResourceInstanceVie
           }
 
           setTileDataForNode(resource, wasmWrapper, tileId, nodeId, [entry]);
+          tilesMutated = true;
 
           // Rewrite variant URLs on the same tile (for graphs that still have variant nodes)
           for (const { sizeDir, byTile } of variantData) {
@@ -184,6 +186,7 @@ async function processAsset(assetPromise: Promise<viewModels.ResourceInstanceVie
               return obj;
             });
             setTileDataForNode(resource, wasmWrapper, tileId, varInfo.nodeId, converted);
+            tilesMutated = true;
           }
         }
       }
@@ -192,9 +195,10 @@ async function processAsset(assetPromise: Promise<viewModels.ResourceInstanceVie
 
     // TILES SHOULD BE CONSIDERED IMMUTABLE FROM HERE, AS WE TAKE THEM BACK FROM ALIZARIN
 
-    // Export tiles from the wrapper — this includes mutations from setTileDataForNode
-    // and only tiles that passed permission filtering.
-    if (asset.$.wasmWrapper && typeof asset.$.wasmWrapper.exportTilesJson === 'function') {
+    // Re-export tiles from wrapper only when they differ from resource.tiles:
+    // when tiles were mutated (file URL rewrites) or when permission pruning
+    // may have removed nodegroups (non-includePrivate mode).
+    if ((tilesMutated || !includePrivate) && asset.$.wasmWrapper && typeof asset.$.wasmWrapper.exportTilesJson === 'function') {
       resource.tiles = JSON.parse(asset.$.wasmWrapper.exportTilesJson());
     }
 
@@ -220,17 +224,12 @@ async function processAsset(assetPromise: Promise<viewModels.ResourceInstanceVie
       }
     }
 
-    const staticAsset = await tracer.startActiveSpan('forJson', async () => {
-      return await asset.forJson(true);
-    });
-
-    // Get display-friendly JSON for template rendering (resolves references to strings)
     const displayAsset = await tracer.startActiveSpan('forDisplayJson', async () => {
       return await asset.forDisplayJson(true);
     });
 
     const meta = await tracer.startActiveSpan('getMeta', async () => {
-      return await assetFunctions.getMeta(asset, staticAsset.root, resourcePrefix, includePrivate, displayAsset.root);
+      return await assetFunctions.getMeta(asset, displayAsset.root, resourcePrefix, includePrivate, displayAsset.root);
     });
 
     // Apply file URL rewrites to thumbnailUrl — getMeta reads from the stale ViewModel cache,
@@ -379,8 +378,6 @@ async function processAsset(assetPromise: Promise<viewModels.ResourceInstanceVie
     resource.__scopes = resource.__scopes || safeJsonParse(meta.meta.scopes, 'resource scopes');
     resource.metadata = meta.meta;
 
-    let serial = JSON.stringify(resource, replacer, minify ? undefined : 2)
-
     // WORKAROUND: Strip version suffixes (e.g. " 3.0") from resource names.
     // The graph export lacks descriptor_types, so descriptors cannot be
     // recomputed from tiles. The version comes from the Arches descriptor
@@ -388,18 +385,18 @@ async function processAsset(assetPromise: Promise<viewModels.ResourceInstanceVie
     // baked into resourceinstance.name in the export. Since the version
     // nodegroup is not public, strip the suffix from the serialized output.
     // Export descriptor_types in the graph JSON to fix this properly.
-    const parsed = JSON.parse(serial);
-    const riName: string | undefined = parsed.resourceinstance?.name;
+    const riName: string | undefined = resource.resourceinstance?.name;
     if (riName && VERSION_SUFFIX_RE.test(riName)) {
       const stripped = riName.replace(VERSION_SUFFIX_RE, '');
-      parsed.resourceinstance.name = stripped;
-      if (parsed.resourceinstance.descriptors?.name) {
-        parsed.resourceinstance.descriptors.name = stripped;
+      resource.resourceinstance.name = stripped;
+      if (resource.resourceinstance.descriptors?.name) {
+        resource.resourceinstance.descriptors.name = stripped;
       }
       meta.meta.title = stripped;
-      serial = JSON.stringify(parsed, null, minify ? undefined : 2);
       versionStripped++;
     }
+
+    const serial = JSON.stringify(resource, replacer, minify ? undefined : 2);
 
     const businessDataDir = `${PUBLIC_FOLDER}/definitions/business_data`;
     const safeFilePath = safeJoinPath(businessDataDir, `${meta.slug}.json`);
