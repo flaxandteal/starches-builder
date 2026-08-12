@@ -149,7 +149,7 @@ async function processAsset(assetPromise: Promise<viewModels.ResourceInstanceVie
           const entry = mapsToObjects(fileList[0]) as any;
           if (!entry?.name) continue;
           // Skip rewrite if matchUrlPrefix is set and the existing URL doesn't match
-          const name = encodeURI(entry.name);
+          const name = entry.path || encodeURI(entry.name);
           if (fileConfig.matchUrlPrefix) {
             if (!entry.url || !entry.url.startsWith(fileConfig.matchUrlPrefix)) {
               continue;
@@ -385,18 +385,20 @@ async function processAsset(assetPromise: Promise<viewModels.ResourceInstanceVie
     // baked into resourceinstance.name in the export. Since the version
     // nodegroup is not public, strip the suffix from the serialized output.
     // Export descriptor_types in the graph JSON to fix this properly.
+    let serial = JSON.stringify(resource, replacer, minify ? undefined : 2);
+
     const riName: string | undefined = resource.resourceinstance?.name;
     if (riName && VERSION_SUFFIX_RE.test(riName)) {
       const stripped = riName.replace(VERSION_SUFFIX_RE, '');
-      resource.resourceinstance.name = stripped;
-      if (resource.resourceinstance.descriptors?.name) {
-        resource.resourceinstance.descriptors.name = stripped;
+      const parsed = JSON.parse(serial);
+      parsed.resourceinstance.name = stripped;
+      if (parsed.resourceinstance.descriptors?.name) {
+        parsed.resourceinstance.descriptors.name = stripped;
       }
       meta.meta.title = stripped;
+      serial = JSON.stringify(parsed, null, minify ? undefined : 2);
       versionStripped++;
     }
-
-    const serial = JSON.stringify(resource, replacer, minify ? undefined : 2);
 
     const businessDataDir = `${PUBLIC_FOLDER}/definitions/business_data`;
     const safeFilePath = safeJoinPath(businessDataDir, `${meta.slug}.json`);
