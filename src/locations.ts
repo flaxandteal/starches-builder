@@ -7,6 +7,38 @@ import * as pagefind from "pagefind";
 import { safeJsonParse } from './safe-utils';
 import { assetFunctions } from "./assets";
 
+export function bboxOfGeometry(geometry: string | undefined, slug: string): number[] | undefined {
+    if (!geometry) {
+        return undefined;
+    }
+    const collection = safeJsonParse<{ features?: { geometry?: { coordinates?: unknown } }[] }>(
+        geometry, `asset ${slug} geometry`
+    );
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    const visit = (coordinates: any) => {
+        if (typeof coordinates[0] === 'number') {
+            const [x, y] = coordinates;
+            if (!Number.isFinite(x) || !Number.isFinite(y)) {
+                return;
+            }
+            minX = Math.min(minX, x);
+            minY = Math.min(minY, y);
+            maxX = Math.max(maxX, x);
+            maxY = Math.max(maxY, y);
+            return;
+        }
+        for (const child of coordinates) {
+            visit(child);
+        }
+    };
+    for (const feature of collection?.features ?? []) {
+        if (Array.isArray(feature?.geometry?.coordinates)) {
+            visit(feature.geometry.coordinates);
+        }
+    }
+    return Number.isFinite(minX) ? [minX, minY, maxX, maxY] : undefined;
+}
+
 /** Strip undefined values from an object (flatgeobuf can't serialize undefined) */
 function stripUndefined<T extends Record<string, unknown>>(obj: T): T {
     return Object.fromEntries(
@@ -80,7 +112,8 @@ export async function getLocations(index: pagefind.PagefindIndex, assetMetadata:
                       new IndexEntry(
                           loc,
                           hash,
-                          regcode
+                          regcode,
+                          bboxOfGeometry(asset.meta.geometry, asset.meta.slug)
                       ),
                       feature
                   ];

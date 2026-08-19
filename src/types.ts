@@ -96,11 +96,13 @@ class IndexEntry {
   loc: Array<number>
   hash: string
   regcode: number
+  bbox?: Array<number>
 
-  constructor(loc: Array<number>, hash: string, regcode: number) {
+  constructor(loc: Array<number>, hash: string, regcode: number, bbox?: Array<number>) {
     this.loc = loc;
     this.hash = hash;
     this.regcode = regcode;
+    this.bbox = bbox;
   }
 };
 
