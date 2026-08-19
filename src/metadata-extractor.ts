@@ -22,6 +22,34 @@ export function mapsToObjects(val: unknown): unknown {
 }
 
 /**
+ * Merge every tile behind a geometry path into a single FeatureCollection.
+ */
+
+export function collectFeatures(list: any): Record<string, any> | null {
+  const features: Record<string, any>[] = [];
+  for (let i = 0; i < list.totalValues; i++) {
+    const value = mapsToObjects(list.getValue(i)?.tileData) as Record<string, any> | null;
+    if (!value) {
+      continue;
+    }
+    if (Array.isArray(value.features)) {
+      for (const feature of value.features) {
+        if (feature?.geometry?.coordinates) {
+          features.push(feature);
+        }
+      }
+    } else if (value.coordinates) {
+      // A bare geometry rather than a FeatureCollection.
+      features.push({ type: 'Feature', properties: {}, geometry: value });
+    }
+  }
+  if (!features.length) {
+    return null;
+  }
+  return { type: 'FeatureCollection', features };
+}
+
+/**
  * Resolve a dot-path that may contain numeric index segments
  * (e.g. "location_data.geometry.0.geospatial_coordinates").
  *
@@ -177,10 +205,7 @@ export class MetadataExtractor {
     const geometryPath = gc.paths["geometry"] ?? DEFAULT_PREBUILD_PATHS.geometry;
     let geometry: Record<string, any> | null = null;
     try {
-      const geoList = resolveIndexedPath(wasmWrapper, geometryPath);
-      if (geoList.totalValues > 0) {
-        geometry = mapsToObjects(geoList.getValue(0)?.tileData) as Record<string, any> | null;
-      }
+      geometry = collectFeatures(resolveIndexedPath(wasmWrapper, geometryPath));
     } catch (e) {
       this.warningCollector?.debug("geometry path not found", `${displayName}: geometry path '${geometryPath}' not found: ${e}`);
     }
@@ -188,10 +213,7 @@ export class MetadataExtractor {
     const locationPath = gc.paths["location"] ?? DEFAULT_PREBUILD_PATHS.location;
     let location: Record<string, any> | null = null;
     try {
-      const locList = resolveIndexedPath(wasmWrapper, locationPath);
-      if (locList.totalValues > 0) {
-        location = mapsToObjects(locList.getValue(0)?.tileData) as Record<string, any> | null;
-      }
+      location = collectFeatures(resolveIndexedPath(wasmWrapper, locationPath));
     } catch (e) {
       this.warningCollector?.debug("location path not found", `${displayName}: location path '${locationPath}' not found: ${e}`);
     }

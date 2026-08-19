@@ -31,7 +31,8 @@ export async function buildFlatbush(locpairs: [IndexEntry, Feature][], outputDir
 
     const flatbushIndex = new Flatbush(locations.length);
     locations.forEach((loc: IndexEntry) => {
-        flatbushIndex.add(loc.loc[0], loc.loc[1], loc.loc[0], loc.loc[1])
+        const [minX, minY, maxX, maxY] = loc.bbox ?? [loc.loc[0], loc.loc[1], loc.loc[0], loc.loc[1]];
+        flatbushIndex.add(minX, minY, maxX, maxY)
     });
     flatbushIndex.finish();
     // Slow - move to preindex, or to ingestion.
