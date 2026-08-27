@@ -363,11 +363,13 @@ async function processAsset(assetPromise: Promise<viewModels.ResourceInstanceVie
         const count = await membership.length;
         for (let i = 0; i < count; i++) {
           const entry = await membership[i];
-          const registry = await entry.record_or_registry;
-          if (registry) {
-            const slug = await registry.getSlug();
-            if (slug && !registrySlugs.includes(slug)) {
-              registrySlugs.push(slug);
+          if (await entry.__has('record_or_registry')) {
+            const registry = await entry.record_or_registry;
+            if (registry) {
+              const slug = await registry.getSlug();
+              if (slug && !registrySlugs.includes(slug)) {
+                registrySlugs.push(slug);
+              }
             }
           }
         }
