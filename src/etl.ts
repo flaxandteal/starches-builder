@@ -149,7 +149,9 @@ async function processAsset(assetPromise: Promise<viewModels.ResourceInstanceVie
           const entry = mapsToObjects(fileList[0]) as any;
           if (!entry?.name) continue;
           // Skip rewrite if matchUrlPrefix is set and the existing URL doesn't match
-          const name = entry.path || encodeURI(entry.name);
+          const name = entry.path
+            ? entry.path.split('/').map(encodeURIComponent).join('/')
+            : encodeURIComponent(entry.name);
           if (fileConfig.matchUrlPrefix) {
             if (!entry.url || !entry.url.startsWith(fileConfig.matchUrlPrefix)) {
               continue;
