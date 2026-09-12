@@ -1,6 +1,6 @@
 {
   "name": "starches-builder",
-  "version": "2.0.0-alpha.134",
+  "version": "2.0.0-beta.9",
   "description": "Alizarin builder for Hugo",
   "keywords": [
     "static",
@@ -74,13 +74,13 @@
     "typescript-eslint": "^8.29.0"
   },
   "dependencies": {
-    "@alizarin/clm": "2.0.0-alpha.134",
-    "@alizarin/clm-napi": "2.0.0-alpha.134",
-    "@alizarin/filelist": "2.0.0-alpha.134",
-    "@alizarin/filelist-napi": "2.0.0-alpha.134",
-    "@alizarin/napi": "2.0.0-alpha.134",
+    "@alizarin/clm": "2.0.0-beta.9",
+    "@alizarin/clm-napi": "2.0.0-beta.9",
+    "@alizarin/filelist": "2.0.0-beta.9",
+    "@alizarin/filelist-napi": "2.0.0-beta.9",
+    "@alizarin/napi": "2.0.0-beta.9",
     "@types/blessed": "^0.1.26",
-    "alizarin": "2.0.0-alpha.134",
+    "alizarin": "2.0.0-beta.9",
     "blessed": "^0.1.81",
     "flatbush": "^4.5.0",
     "flatgeobuf": "^4.1.1",
