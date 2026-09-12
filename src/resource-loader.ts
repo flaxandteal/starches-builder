@@ -1,5 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
+import { createRequire } from "module";
 import { GraphManager, RDM, parseSkosXmlToCollection, staticStore, staticTypes, formatMemoryUsage, getMemoryUsage } from 'alizarin/inline';
 import { safeJsonParseFile } from './safe-utils';
 import { getProgressDisplay } from './progress';
@@ -79,16 +80,43 @@ export class ResourceLoader {
 
   async preloadReferenceSources(referenceSources: string[]) {
     const display = getProgressDisplay();
+    const napiReq = createRequire(import.meta.url);
+    let napi: any;
+    try { napi = napiReq("@alizarin/napi"); } catch { napi = null; }
+
     for (const pattern of referenceSources) {
       for await (const file of getFilesForRegex("prebuild/business_data", pattern)) {
         display.log(`Preloading summaries from: ${file}`);
         const content = await fs.promises.readFile(file, { encoding: "utf8" });
         const parsed = JSON.parse(content);
         const resources = parsed.business_data?.resources;
-        if (resources && Array.isArray(resources)) {
-          staticStore.registry.mergeFromResourcesJson(JSON.stringify(resources), false, true);
-          display.log(`Preloaded ${resources.length} summaries from ${file}`);
+        if (!resources || !Array.isArray(resources)) continue;
+
+        let merged = false;
+        if (napi?.NapiStaticGraph?.fromJsonString
+            && typeof staticStore.registry.populateCachesFromJson === "function") {
+          const baseName = path.basename(file, ".json");
+          const graphFile = path.join("prebuild/graphs/resource_models", baseName + ".json");
+          try {
+            const graphJson = await fs.promises.readFile(graphFile, { encoding: "utf8" });
+            const graph = napi.NapiStaticGraph.fromJsonString(graphJson);
+            const result = staticStore.registry.populateCachesFromJson(
+              JSON.stringify(resources), graph, false, false, true
+            );
+            if (result?.resources) {
+              staticStore.registry.mergeFromResourcesJson(
+                JSON.stringify(result.resources), false
+              );
+              merged = true;
+            }
+          } catch (e: any) {
+            display.log(`Could not compute descriptors for ${file}: ${e?.message || e}, falling back`);
+          }
         }
+        if (!merged) {
+          staticStore.registry.mergeFromResourcesJson(JSON.stringify(resources), false, true);
+        }
+        display.log(`Preloaded ${resources.length} summaries${merged ? " (with descriptors)" : ""} from ${file}`);
       }
     }
   }

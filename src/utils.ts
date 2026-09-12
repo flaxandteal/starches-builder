@@ -78,6 +78,16 @@ export function registerHandlebarsHelpers(): void {
   });
   Handlebars.registerHelper("concat", (...args) => args.slice(0, args.length - 1).join(""));
   Handlebars.registerHelper("array", (...args) => args);
+  const stripLinks = (a: any): any => {
+    if (a == null) return a;
+    if (Array.isArray(a)) return a.map(b => stripLinks(b)).join('<br/>');
+    const str = String(a);
+    return str
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/<[^>]+>/g, '')
+      .trim();
+  };
+  Handlebars.registerHelper("stripLinks", (a) => stripLinks(a));
   Handlebars.registerHelper("dialogLink", (options) => {
     return new Handlebars.SafeString(
       `<button class="govuk-button dialog-link" data-dialog-id="${options.hash.id}">Show</button>`

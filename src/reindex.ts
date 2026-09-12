@@ -208,14 +208,25 @@ async function copyReferenceData(
     includePrivate: boolean,
     minify: boolean=false
 ): Promise<void> {
-    const collections = 'prebuild/reference_data/collections';
+    let collections = 'prebuild/reference_data/collections';
+    if (!fs.existsSync(collections)) {
+        const fallback = 'prebuild/reference_data/controlled_lists';
+        if (fs.existsSync(fallback)) {
+            console.warn(`No collections directory at ${collections}, falling back to ${fallback}`);
+            collections = fallback;
+        } else {
+            console.warn(`No reference data directory found at ${collections} or ${fallback}, skipping collection copy`);
+        }
+    }
 
     await fs.promises.rm(`${outputDir}/definitions/reference_data`, {recursive: true, force: true});
     await fs.promises.mkdir(`${outputDir}/definitions/reference_data/collections`, {"recursive": true});
 
     if (includePrivate && !FOR_ARCHES) {
         console.warn("Running without --include-xml as a NON-PUBLIC build, so including even unused collections");
-        fs.cpSync(collections, `${outputDir}/definitions/reference_data/collections`, {recursive: true, dereference: true});
+        if (fs.existsSync(collections)) {
+            fs.cpSync(collections, `${outputDir}/definitions/reference_data/collections`, {recursive: true, dereference: true});
+        }
     } else {
         const xmls: {[key: string]: Set<string>} = {
             concepts: new Set(),
